@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-MAX_SUMMARY_CHARS = 240
-MAX_KEY_POINT_CHARS = 140
-MAX_HELPFUL_RESPONSE_CHARS = 280
+from schemas import MAX_FINAL_ANSWER_CHARS, MAX_KEY_POINT_CHARS, MAX_SUMMARY_CHARS
+
 DEFAULT_PROMPT_VARIANT = "strict_v3"
 
 
@@ -25,17 +24,19 @@ PROMPT_VARIANTS = {
         description="Short baseline instruction without a strict field contract.",
         system_prompt="""You are a helpful assistant who analyzes user text.
 Return only valid JSON. Use the same language as the input when possible.
-Return summary, key_points, and helpful_response.""",
+Return summary, category, sentiment, key_points, and final_answer.""",
     ),
     "structured_v2": PromptVariant(
         name="structured_v2",
         description="Defines the JSON structure and required number of key points.",
         system_prompt=f"""You are a precise text-analysis assistant.
 Return ONLY valid JSON without Markdown or commentary. Use the input language.
-The JSON object must have exactly these fields: summary, key_points, helpful_response.
+The JSON object must have exactly these fields: summary, category, sentiment, key_points, final_answer.
 summary must be concise and no longer than {MAX_SUMMARY_CHARS} characters.
+category must be one of: question, request, complaint, planning, meeting_notes, feedback, other.
+sentiment must be one of: positive, neutral, negative, mixed.
 key_points must be an array of exactly 3 concise strings.
-helpful_response must be actionable and no longer than {MAX_HELPFUL_RESPONSE_CHARS} characters.""",
+final_answer must be actionable and no longer than {MAX_FINAL_ANSWER_CHARS} characters.""",
     ),
     "strict_v3": PromptVariant(
         name="strict_v3",
@@ -48,12 +49,14 @@ Return one JSON object only: no Markdown, preamble, explanation, or extra keys.
 Use this exact contract:
 {{
   "summary": "one or two sentences, at most {MAX_SUMMARY_CHARS} characters",
+  "category": "one of: question, request, complaint, planning, meeting_notes, feedback, other",
+  "sentiment": "one of: positive, neutral, negative, mixed",
   "key_points": [
     "one specific point, at most {MAX_KEY_POINT_CHARS} characters",
     "one specific point, at most {MAX_KEY_POINT_CHARS} characters",
     "one specific point, at most {MAX_KEY_POINT_CHARS} characters"
   ],
-  "helpful_response": "a direct useful next step, at most {MAX_HELPFUL_RESPONSE_CHARS} characters"
+  "final_answer": "a direct useful next step, at most {MAX_FINAL_ANSWER_CHARS} characters"
 }}
 
 Do not omit fields. key_points must contain exactly 3 non-empty strings.

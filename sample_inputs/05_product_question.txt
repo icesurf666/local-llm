@@ -1,0 +1,2 @@
+Does the starter plan include API access, and is there a monthly request limit?
+I need this information before choosing a plan for a small side project.

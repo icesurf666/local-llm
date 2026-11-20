@@ -1,8 +1,8 @@
-# Day 2: prompt design and output quality
+# Day 3: structured output and JSON validation
 
 This CLI service accepts text and returns JSON with a concise summary, three
-key points, and a helpful response. The model call, prompts, and pipeline live
-in separate modules. Day 2 adds three prompt variants and output checks.
+key points, category, sentiment, and a final answer. The model call, prompts,
+schema, and pipeline live in separate modules.
 
 ## Setup
 
@@ -30,13 +30,13 @@ Text from a file:
 python main.py --file sample_inputs/01_delivery_issue.txt
 ```
 
-Run all three demo scenarios and save the result:
+Run all five demo scenarios and save the result:
 
 ```bash
 python main.py --demo --output outputs/demo.json --verbose
 ```
 
-Compare all three prompt variants on the same three texts:
+Compare all three prompt variants on the same five texts:
 
 ```bash
 python main.py --compare-prompts --output outputs/prompt-comparison.json --verbose
@@ -49,23 +49,29 @@ python main.py --demo --prompt-variant structured_v2
 ```
 
 `strict_v3` is the default. It requires JSON with no extra fields, a summary up
-to 240 characters, three non-empty key points up to 140 characters each, and a
-response up to 280 characters. The comparison results are in
+to 240 characters, a category, sentiment, three non-empty key points up to 140
+characters each, and a final answer up to 280 characters. The prompt comparison
+results are in
 [`docs/day2_prompt_evaluation.md`](docs/day2_prompt_evaluation.md).
+The Day 3 schema and failure handling are described in
+[`docs/day3_structured_output.md`](docs/day3_structured_output.md).
 
 ## Project structure
 
 - `llm_client.py`: the only module that calls the LLM API and handles API errors.
 - `prompts.py`: three system prompts, the user template, the selected variant, and limits.
-- `main.py`: the CLI, JSON parsing, output checks, and comparison mode.
-- `sample_inputs/`: three demo texts.
+- `schemas.py`: the strict Pydantic model for the LLM response.
+- `main.py`: the CLI, schema parsing, error handling, and comparison mode.
+- `sample_inputs/`: five demo texts.
 
 The result uses this format:
 
 ```json
 {
   "summary": "...",
+  "category": "question",
+  "sentiment": "neutral",
   "key_points": ["...", "...", "..."],
-  "helpful_response": "..."
+  "final_answer": "..."
 }
 ```
