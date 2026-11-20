@@ -1,9 +1,9 @@
-# Day 5: multi-step LLM chain
+# Day 6: reliability, guardrails, and error handling
 
 This CLI service accepts text and returns JSON with a concise summary, three
 key points, important details, category, intent, sentiment, a final answer, and
-a self-check result. The prompts, schema, router, and pipeline live in separate
-modules.
+a self-check result. The prompts, schema, router, and resilience code live in
+separate modules.
 
 ## Setup
 
@@ -59,6 +59,8 @@ The Day 3 schema and failure handling are described in
 [`docs/day3_structured_output.md`](docs/day3_structured_output.md).
 The Day 4 routing design is described in [`docs/day4_routing.md`](docs/day4_routing.md).
 The Day 5 chain is described in [`docs/day5_multistep_chain.md`](docs/day5_multistep_chain.md).
+The Day 6 retry and fallback behavior is described in
+[`docs/day6_reliability.md`](docs/day6_reliability.md).
 
 ## Project structure
 
@@ -66,6 +68,7 @@ The Day 5 chain is described in [`docs/day5_multistep_chain.md`](docs/day5_multi
 - `prompts.py`: three system prompts, the user template, the selected variant, and limits.
 - `schemas.py`: the strict Pydantic model for the LLM response.
 - `router.py`: category-specific instructions for final-answer generation.
+- `resilience.py`: retry policy and exponential-backoff helper.
 - `main.py`: the CLI, five workflow steps, schema parsing, routing, and error handling.
 - `sample_inputs/`: ten demo texts.
 

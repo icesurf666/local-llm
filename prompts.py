@@ -6,6 +6,8 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from pydantic import BaseModel
+
 from schemas import MAX_KEY_POINT_CHARS, MAX_SUMMARY_CHARS
 
 DEFAULT_PROMPT_VARIANT = "strict_v3"
@@ -132,3 +134,12 @@ Proposed final answer:
 <final_answer>
 {final_answer}
 </final_answer>"""
+
+
+def build_fallback_system_prompt(stage: str, schema: type[BaseModel]) -> str:
+    """Build a minimal recovery instruction for malformed model output."""
+    contract = json.dumps(schema.model_json_schema(), ensure_ascii=False)
+    return f"""The previous {stage} response was unusable.
+Return ONLY one valid JSON object that satisfies this JSON Schema. Do not add
+Markdown, explanations, or extra keys:
+{contract}"""

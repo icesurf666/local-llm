@@ -1,17 +1,18 @@
-"""Offline tests for Day 5 validation, routing, and chain sequencing."""
+"""Offline tests for Day 6 retries, fallback, and failure handling."""
 
 from __future__ import annotations
 
 import json
 import unittest
 
-from llm_client import LLMClientError
+from llm_client import LLMResponseError
 from main import process_text
+from resilience import RetryPolicy, run_with_retry
 from schemas import PipelineResult
 
 
 class FakeClient:
-    def __init__(self, responses: list[str]) -> None:
+    def __init__(self, responses: list[str | Exception]) -> None:
         self.responses = responses
         self.system_prompts: list[str] = []
 
@@ -19,7 +20,10 @@ class FakeClient:
         self, system_prompt: str, user_prompt: str, max_tokens: int | None = None
     ) -> str:
         self.system_prompts.append(system_prompt)
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
 VALID_MEANING = {
@@ -45,7 +49,7 @@ FLAGGED_SELF_CHECK = {
 }
 
 
-class StructuredOutputTests(unittest.TestCase):
+class ReliabilityTests(unittest.TestCase):
     def test_valid_response_is_parsed_by_schema(self) -> None:
         client = FakeClient(
             [
@@ -62,20 +66,74 @@ class StructuredOutputTests(unittest.TestCase):
         self.assertEqual(len(client.system_prompts), 4)
         self.assertIn("customer complaints", client.system_prompts[2])
 
-    def test_invalid_json_has_clear_error(self) -> None:
-        with self.assertRaisesRegex(LLMClientError, "invalid JSON during meaning-extraction"):
-            process_text("text", FakeClient(["{not-json"]))
+    def test_invalid_json_uses_fallback(self) -> None:
+        client = FakeClient(
+            [
+                "{not-json",
+                json.dumps(VALID_MEANING),
+                json.dumps(VALID_CLASSIFICATION),
+                json.dumps(VALID_FINAL_ANSWER),
+                json.dumps(VALID_SELF_CHECK),
+            ]
+        )
+        result = process_text("text", client)
+        self.assertEqual(result.category, "complaint")
+        self.assertEqual(len(client.system_prompts), 5)
+        self.assertIn("previous meaning-extraction response was unusable", client.system_prompts[1])
 
-    def test_missing_field_has_clear_error(self) -> None:
+    def test_missing_field_uses_fallback(self) -> None:
         malformed = VALID_MEANING.copy()
         del malformed["important_details"]
-        with self.assertRaisesRegex(LLMClientError, "important_details"):
-            process_text("text", FakeClient([json.dumps(malformed)]))
+        client = FakeClient(
+            [
+                json.dumps(malformed),
+                json.dumps(VALID_MEANING),
+                json.dumps(VALID_CLASSIFICATION),
+                json.dumps(VALID_FINAL_ANSWER),
+                json.dumps(VALID_SELF_CHECK),
+            ]
+        )
+        self.assertEqual(process_text("text", client).summary, VALID_MEANING["summary"])
 
-    def test_wrong_type_has_clear_error(self) -> None:
+    def test_wrong_type_uses_fallback(self) -> None:
         malformed = VALID_MEANING | {"key_points": "not a list"}
-        with self.assertRaisesRegex(LLMClientError, "meaning-extraction validation"):
-            process_text("text", FakeClient([json.dumps(malformed)]))
+        client = FakeClient(
+            [
+                json.dumps(malformed),
+                json.dumps(VALID_MEANING),
+                json.dumps(VALID_CLASSIFICATION),
+                json.dumps(VALID_FINAL_ANSWER),
+                json.dumps(VALID_SELF_CHECK),
+            ]
+        )
+        self.assertEqual(process_text("text", client).category, "complaint")
+
+    def test_empty_response_uses_fallback(self) -> None:
+        client = FakeClient(
+            [
+                LLMResponseError("The model returned an empty response."),
+                json.dumps(VALID_MEANING),
+                json.dumps(VALID_CLASSIFICATION),
+                json.dumps(VALID_FINAL_ANSWER),
+                json.dumps(VALID_SELF_CHECK),
+            ]
+        )
+        self.assertTrue(process_text("text", client).self_check.grounded_in_input)
+
+    def test_too_long_final_answer_uses_fallback(self) -> None:
+        too_long = {"final_answer": "x" * 401}
+        client = FakeClient(
+            [
+                json.dumps(VALID_MEANING),
+                json.dumps(VALID_CLASSIFICATION),
+                json.dumps(too_long),
+                json.dumps(VALID_FINAL_ANSWER),
+                json.dumps(VALID_SELF_CHECK),
+            ]
+        )
+        result = process_text("text", client)
+        self.assertEqual(result.final_answer, VALID_FINAL_ANSWER["final_answer"])
+        self.assertIn("previous final-answer response was unusable", client.system_prompts[3])
 
     def test_support_category_uses_support_route(self) -> None:
         support = VALID_CLASSIFICATION | {
@@ -106,6 +164,28 @@ class StructuredOutputTests(unittest.TestCase):
         result = process_text("My delivery is late.", client)
         self.assertFalse(result.self_check.grounded_in_input)
         self.assertEqual(len(result.self_check.issues), 1)
+
+    def test_transient_operation_retries_with_backoff(self) -> None:
+        attempts = 0
+        delays: list[float] = []
+
+        def operation() -> str:
+            nonlocal attempts
+            attempts += 1
+            if attempts < 3:
+                raise ConnectionError("temporary outage")
+            return "ok"
+
+        result = run_with_retry(
+            operation,
+            should_retry=lambda error: isinstance(error, ConnectionError),
+            policy=RetryPolicy(max_attempts=3, base_delay_seconds=0.1),
+            on_retry=lambda error, attempt, delay: delays.append(delay),
+            sleeper=lambda delay: None,
+        )
+        self.assertEqual(result, "ok")
+        self.assertEqual(attempts, 3)
+        self.assertEqual(delays, [0.1, 0.2])
 
 
 if __name__ == "__main__":

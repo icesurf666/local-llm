@@ -1,4 +1,4 @@
-"""Day 5 CLI: run an explicit multi-step LLM workflow."""
+"""Day 6 CLI: run a resilient multi-step LLM workflow."""
 
 from __future__ import annotations
 
@@ -10,13 +10,14 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from llm_client import LLMClient, LLMClientError
+from llm_client import LLMClient, LLMClientError, LLMResponseError
 from prompts import (
     CLASSIFICATION_SYSTEM_PROMPT,
     DEFAULT_PROMPT_VARIANT,
     PROMPT_VARIANTS,
     SELF_CHECK_SYSTEM_PROMPT,
     build_classification_prompt,
+    build_fallback_system_prompt,
     build_self_check_prompt,
     build_user_prompt,
     get_prompt_variant,
@@ -43,11 +44,37 @@ def parse_model_response(raw_response: str, schema: type[ModelT], stage: str) ->
     except ValidationError as exc:
         first_error = exc.errors()[0]
         if first_error["type"] == "json_invalid":
-            raise LLMClientError(f"The model returned invalid JSON during {stage}.") from exc
+            raise LLMResponseError(f"The model returned invalid JSON during {stage}.") from exc
         location = ".".join(str(item) for item in first_error["loc"])
-        raise LLMClientError(
+        raise LLMResponseError(
             f"The model response failed {stage} validation at '{location}': {first_error['msg']}"
         ) from exc
+
+
+def call_and_validate(
+    client: LLMClient,
+    system_prompt: str,
+    user_prompt: str,
+    schema: type[ModelT],
+    stage: str,
+    max_tokens: int | None = None,
+) -> ModelT:
+    """Call one LLM stage and retry once with a schema-driven fallback prompt."""
+    try:
+        response = client.complete(system_prompt, user_prompt, max_tokens=max_tokens)
+        return parse_model_response(response, schema, stage)
+    except LLMResponseError as initial_error:
+        logger.warning("%s output failed validation; using fallback: %s", stage, initial_error)
+        fallback_prompt = build_fallback_system_prompt(stage, schema)
+        try:
+            fallback_response = client.complete(
+                fallback_prompt, user_prompt, max_tokens=max_tokens
+            )
+            return parse_model_response(fallback_response, schema, f"{stage} fallback")
+        except LLMResponseError as fallback_error:
+            raise LLMClientError(
+                f"{stage} failed after fallback: {fallback_error}"
+            ) from fallback_error
 
 
 def process_text(
@@ -59,18 +86,21 @@ def process_text(
 
     prompt = get_prompt_variant(prompt_variant)
     logger.info("Step 1/5 extract meaning: input_chars=%d prompt=%s", len(text), prompt.name)
-    meaning_response = client.complete(prompt.system_prompt, build_user_prompt(text))
-    meaning = parse_model_response(
-        meaning_response, MeaningExtraction, "meaning-extraction"
+    meaning = call_and_validate(
+        client,
+        prompt.system_prompt,
+        build_user_prompt(text),
+        MeaningExtraction,
+        "meaning-extraction",
     )
 
     logger.info("Step 2/5 classify request: summary=%r", meaning.summary)
-    classification_response = client.complete(
+    classification = call_and_validate(
+        client,
         CLASSIFICATION_SYSTEM_PROMPT,
         build_classification_prompt(meaning.model_dump()),
-    )
-    classification = parse_model_response(
-        classification_response, RequestClassification, "classification"
+        RequestClassification,
+        "classification",
     )
 
     logger.info(
@@ -83,24 +113,36 @@ def process_text(
     route = get_route(analysis.category)
     logger.info("Step 4/5 generate final answer: route=%s", route.category)
 
-    answer_response = client.complete(
+    final_answer = call_and_validate(
+        client,
         route.system_prompt,
         build_response_prompt(text, analysis),
+        FinalAnswer,
+        "final-answer",
         max_tokens=80,
     )
-    final_answer = parse_model_response(answer_response, FinalAnswer, "final-answer")
 
     logger.info("Step 5/5 self-check final answer")
-    check_response = client.complete(
-        SELF_CHECK_SYSTEM_PROMPT,
-        build_self_check_prompt(
-            text,
-            meaning.model_dump(),
-            analysis.model_dump(),
-            final_answer.final_answer,
-        ),
-    )
-    self_check = parse_model_response(check_response, SelfCheck, "self-check")
+    try:
+        self_check = call_and_validate(
+            client,
+            SELF_CHECK_SYSTEM_PROMPT,
+            build_self_check_prompt(
+                text,
+                meaning.model_dump(),
+                analysis.model_dump(),
+                final_answer.final_answer,
+            ),
+            SelfCheck,
+            "self-check",
+        )
+    except LLMClientError as exc:
+        logger.warning("Self-check unavailable; returning answer with warning: %s", exc)
+        self_check = SelfCheck(
+            grounded_in_input=False,
+            important_details_preserved=False,
+            issues=[f"Self-check unavailable: {exc}"],
+        )
     result = PipelineResult(
         **analysis.model_dump(), **final_answer.model_dump(), self_check=self_check
     )
@@ -139,7 +181,7 @@ def compare_prompt_variants(client: LLMClient) -> dict[str, dict[str, Any]]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Day 5 multi-step LLM workflow")
+    parser = argparse.ArgumentParser(description="Day 6 resilient multi-step LLM workflow")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--text", help="Text to process")
     group.add_argument("--file", type=Path, help="Path to a UTF-8 text file")
