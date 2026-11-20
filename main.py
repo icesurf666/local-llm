@@ -1,4 +1,4 @@
-"""Day 2 CLI: analyze text with versioned, quality-constrained prompts."""
+"""Day 4 CLI: classify text, route it, and generate a category-aware response."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import argparse
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from llm_client import LLMClient, LLMClientError
 from prompts import (
@@ -17,35 +17,50 @@ from prompts import (
     build_user_prompt,
     get_prompt_variant,
 )
-from schemas import TextAnalysis
+from router import build_response_prompt, get_route
+from schemas import FinalAnswer, PipelineResult, TextAnalysis
 
 logger = logging.getLogger(__name__)
 EXAMPLES_DIR = Path(__file__).parent / "sample_inputs"
+ModelT = TypeVar("ModelT", bound=BaseModel)
+
+
+def parse_model_response(raw_response: str, schema: type[ModelT], stage: str) -> ModelT:
+    """Validate one model response and return a helpful error for bad JSON or data."""
+    try:
+        return schema.model_validate_json(raw_response)
+    except ValidationError as exc:
+        first_error = exc.errors()[0]
+        if first_error["type"] == "json_invalid":
+            raise LLMClientError(f"The model returned invalid JSON during {stage}.") from exc
+        location = ".".join(str(item) for item in first_error["loc"])
+        raise LLMClientError(
+            f"The model response failed {stage} validation at '{location}': {first_error['msg']}"
+        ) from exc
 
 
 def process_text(
     text: str, client: LLMClient, prompt_variant: str = DEFAULT_PROMPT_VARIANT
-) -> TextAnalysis:
-    """Run a prompt variant and parse its response through the Pydantic contract."""
+) -> PipelineResult:
+    """Classify a text, select a route, and generate a validated final answer."""
     if not text or not text.strip():
         raise ValueError("Input text must not be empty.")
 
     prompt = get_prompt_variant(prompt_variant)
     logger.info("Processing input: %d characters; prompt=%s", len(text), prompt.name)
-    raw_response = client.complete(prompt.system_prompt, build_user_prompt(text))
-    try:
-        result = TextAnalysis.model_validate_json(raw_response)
-    except ValidationError as exc:
-        first_error = exc.errors()[0]
-        if first_error["type"] == "json_invalid":
-            raise LLMClientError("The model returned invalid JSON.") from exc
-        location = ".".join(str(item) for item in first_error["loc"])
-        raise LLMClientError(
-            f"The model response failed schema validation at '{location}': {first_error['msg']}"
-        ) from exc
+    classification_response = client.complete(prompt.system_prompt, build_user_prompt(text))
+    analysis = parse_model_response(
+        classification_response, TextAnalysis, "classification"
+    )
+    route = get_route(analysis.category)
+    logger.info("Selected route=%s intent=%s", route.category, analysis.intent)
+
+    answer_response = client.complete(route.system_prompt, build_response_prompt(text, analysis))
+    final_answer = parse_model_response(answer_response, FinalAnswer, "final-answer")
+    result = PipelineResult(**analysis.model_dump(), **final_answer.model_dump())
 
     logger.info(
-        "Validated result: category=%s sentiment=%s key_points=%d",
+        "Validated pipeline result: category=%s sentiment=%s key_points=%d",
         result.category,
         result.sentiment,
         len(result.key_points),
@@ -75,15 +90,15 @@ def compare_prompt_variants(client: LLMClient) -> dict[str, dict[str, Any]]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Day 3 structured-output pipeline")
+    parser = argparse.ArgumentParser(description="Day 4 classification and routing pipeline")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--text", help="Text to process")
     group.add_argument("--file", type=Path, help="Path to a UTF-8 text file")
-    group.add_argument("--demo", action="store_true", help="Run all five sample inputs")
+    group.add_argument("--demo", action="store_true", help="Run all ten sample inputs")
     group.add_argument(
         "--compare-prompts",
         action="store_true",
-        help="Run all prompt variants against the same five sample inputs",
+        help="Run all prompt variants against the same ten sample inputs",
     )
     parser.add_argument(
         "--prompt-variant",

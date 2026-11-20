@@ -1,0 +1,2 @@
+The export screen is much easier to use after the latest update. It would be
+even better if I could save my preferred file format for future exports.

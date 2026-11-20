@@ -10,28 +10,20 @@ MAX_SUMMARY_CHARS = 240
 MAX_KEY_POINT_CHARS = 140
 MAX_FINAL_ANSWER_CHARS = 280
 
-Category = Literal[
-    "question",
-    "request",
-    "complaint",
-    "planning",
-    "meeting_notes",
-    "feedback",
-    "other",
-]
+Category = Literal["support", "feedback", "complaint", "sales", "general_question"]
 Sentiment = Literal["positive", "neutral", "negative", "mixed"]
 
 
 class TextAnalysis(BaseModel):
-    """The only response format accepted from the language model."""
+    """Validated classification and extraction result from the first LLM call."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
 
     summary: str = Field(min_length=1, max_length=MAX_SUMMARY_CHARS)
     category: Category
+    intent: str = Field(min_length=1, max_length=120)
     sentiment: Sentiment
     key_points: list[str] = Field(min_length=3, max_length=3)
-    final_answer: str = Field(min_length=1, max_length=MAX_FINAL_ANSWER_CHARS)
 
     @field_validator("key_points")
     @classmethod
@@ -45,3 +37,17 @@ class TextAnalysis(BaseModel):
                     f"Key points must not exceed {MAX_KEY_POINT_CHARS} characters."
                 )
         return value
+
+
+class FinalAnswer(BaseModel):
+    """Validated response produced after category-based routing."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+
+    final_answer: str = Field(min_length=1, max_length=MAX_FINAL_ANSWER_CHARS)
+
+
+class PipelineResult(TextAnalysis):
+    """The public result returned after classification and routed generation."""
+
+    final_answer: str = Field(min_length=1, max_length=MAX_FINAL_ANSWER_CHARS)

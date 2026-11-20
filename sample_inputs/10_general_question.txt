@@ -1,0 +1,2 @@
+What is the difference between an API key and an access token? Please explain it
+for someone who has just started building web applications.

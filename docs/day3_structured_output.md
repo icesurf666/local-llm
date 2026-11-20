@@ -14,22 +14,25 @@ The model must return one JSON object with these fields:
 }
 ```
 
-`schemas.py` defines `TextAnalysis`, a strict Pydantic model. It rejects extra
-fields, missing fields, invalid enum values, wrong types, empty strings, more or
-fewer than three key points, and text that exceeds the configured limits.
+`schemas.py` defines strict Pydantic models. `TextAnalysis` validates the first
+LLM call; `PipelineResult` is the public result and includes `final_answer`.
+They reject extra fields, missing fields, invalid enum values, wrong types,
+empty strings, more or fewer than three key points, and text that exceeds the
+configured limits.
 
 ## Failure handling
 
-`process_text()` parses the model response with `TextAnalysis.model_validate_json()`.
-Malformed JSON produces `The model returned invalid JSON.` Schema failures point
-to the first invalid field, for example a missing `final_answer` or a string
+`process_text()` parses model responses with Pydantic validation. Malformed JSON
+produces an error that identifies the failing pipeline stage. Schema failures
+point to the first invalid field, for example a missing `intent` or a string
 instead of a list in `key_points`.
 
 ## Using structured fields
 
-The pipeline logs the validated `category`, `sentiment`, and number of key
-points. It serializes the Pydantic model with `model_dump()`, rather than
-returning the raw model response. These fields can be used for routing in Day 4.
+The pipeline logs the validated `category`, `intent`, `sentiment`, and number
+of key points. It serializes the Pydantic model with `model_dump()`, rather
+than returning the raw model response. Day 4 uses the validated category and
+intent for routing.
 
 ## Checks
 
