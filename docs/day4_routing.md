@@ -34,9 +34,10 @@ sales, and general questions. Run them with:
 python main.py --demo --output outputs/day4-demo.json --verbose
 ```
 
-Every input uses two model calls: classification and routed answer generation.
+Day 4 originally used two model calls: classification and routed answer generation.
+Day 5 extends the current pipeline with extraction and self-check steps.
 
-The live run with `gpt-4.1-mini` through OpenRouter completed all 10 inputs.
+The Day 4 live run with `gpt-4.1-mini` through OpenRouter completed all 10 inputs.
 The category distribution was 3 support, 2 feedback, 1 complaint, 2 sales, and
 2 general-question results. The output is saved locally in `outputs/day4-demo.json`.
 

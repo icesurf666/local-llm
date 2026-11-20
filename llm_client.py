@@ -38,19 +38,24 @@ class LLMClient:
             base_url=base_url or os.getenv("OPENAI_BASE_URL") or None,
         )
 
-    def complete(self, system_prompt: str, user_prompt: str) -> str:
+    def complete(
+        self, system_prompt: str, user_prompt: str, max_tokens: int | None = None
+    ) -> str:
         """Return plain model text, turning SDK failures into one project exception."""
         logger.info("Calling model=%s", self.model)
+        request: dict[str, object] = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": 0.2,
+        }
+        if max_tokens is not None:
+            request["max_tokens"] = max_tokens
         try:
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                response_format={"type": "json_object"},
-                temperature=0.2,
-            )
+            response = self.client.chat.completions.create(**request)
         except AuthenticationError as exc:
             raise LLMClientError("API authentication failed. Check OPENAI_API_KEY.") from exc
         except RateLimitError as exc:

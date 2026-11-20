@@ -1,8 +1,9 @@
-# Day 4: classification and routing
+# Day 5: multi-step LLM chain
 
 This CLI service accepts text and returns JSON with a concise summary, three
-key points, category, intent, sentiment, and a final answer. The model call,
-prompts, schema, router, and pipeline live in separate modules.
+key points, important details, category, intent, sentiment, a final answer, and
+a self-check result. The prompts, schema, router, and pipeline live in separate
+modules.
 
 ## Setup
 
@@ -33,7 +34,7 @@ python main.py --file sample_inputs/01_delivery_issue.txt
 Run all ten demo scenarios and save the result:
 
 ```bash
-python main.py --demo --output outputs/day4-demo.json --verbose
+python main.py --demo --output outputs/day5-demo.json --verbose
 ```
 
 Compare all three prompt variants on the same ten texts:
@@ -48,15 +49,16 @@ Choose one variant manually:
 python main.py --demo --prompt-variant structured_v2
 ```
 
-`strict_v3` is the default for classification. It requires JSON with no extra
-fields, a summary up to 240 characters, category, intent, sentiment, and three
-non-empty key points up to 140 characters each. `router.py` then selects a
-second system prompt based on the category to generate the final answer. The
-prompt comparison results are in
+`strict_v3` is the default extraction prompt. It requires JSON with no extra
+fields, a summary up to 240 characters, three non-empty key points up to 140
+characters each, and important details. The pipeline then classifies the
+extracted meaning, builds a structured analysis, routes the request, generates
+the final answer, and self-checks it. The prompt comparison results are in
 [`docs/day2_prompt_evaluation.md`](docs/day2_prompt_evaluation.md).
 The Day 3 schema and failure handling are described in
 [`docs/day3_structured_output.md`](docs/day3_structured_output.md).
 The Day 4 routing design is described in [`docs/day4_routing.md`](docs/day4_routing.md).
+The Day 5 chain is described in [`docs/day5_multistep_chain.md`](docs/day5_multistep_chain.md).
 
 ## Project structure
 
@@ -64,7 +66,7 @@ The Day 4 routing design is described in [`docs/day4_routing.md`](docs/day4_rout
 - `prompts.py`: three system prompts, the user template, the selected variant, and limits.
 - `schemas.py`: the strict Pydantic model for the LLM response.
 - `router.py`: category-specific instructions for final-answer generation.
-- `main.py`: the CLI, schema parsing, routing, and error handling.
+- `main.py`: the CLI, five workflow steps, schema parsing, routing, and error handling.
 - `sample_inputs/`: ten demo texts.
 
 The result uses this format:
@@ -72,10 +74,16 @@ The result uses this format:
 ```json
 {
   "summary": "...",
+  "important_details": ["..."],
   "category": "support",
   "intent": "resolve a login issue",
   "sentiment": "neutral",
   "key_points": ["...", "...", "..."],
-  "final_answer": "..."
+  "final_answer": "...",
+  "self_check": {
+    "grounded_in_input": true,
+    "important_details_preserved": true,
+    "issues": []
+  }
 }
 ```

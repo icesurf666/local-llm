@@ -1,4 +1,4 @@
-"""Day 4 CLI: classify text, route it, and generate a category-aware response."""
+"""Day 5 CLI: run an explicit multi-step LLM workflow."""
 
 from __future__ import annotations
 
@@ -12,13 +12,24 @@ from pydantic import BaseModel, ValidationError
 
 from llm_client import LLMClient, LLMClientError
 from prompts import (
+    CLASSIFICATION_SYSTEM_PROMPT,
     DEFAULT_PROMPT_VARIANT,
     PROMPT_VARIANTS,
+    SELF_CHECK_SYSTEM_PROMPT,
+    build_classification_prompt,
+    build_self_check_prompt,
     build_user_prompt,
     get_prompt_variant,
 )
 from router import build_response_prompt, get_route
-from schemas import FinalAnswer, PipelineResult, TextAnalysis
+from schemas import (
+    FinalAnswer,
+    MeaningExtraction,
+    PipelineResult,
+    RequestClassification,
+    SelfCheck,
+    TextAnalysis,
+)
 
 logger = logging.getLogger(__name__)
 EXAMPLES_DIR = Path(__file__).parent / "sample_inputs"
@@ -42,28 +53,66 @@ def parse_model_response(raw_response: str, schema: type[ModelT], stage: str) ->
 def process_text(
     text: str, client: LLMClient, prompt_variant: str = DEFAULT_PROMPT_VARIANT
 ) -> PipelineResult:
-    """Classify a text, select a route, and generate a validated final answer."""
+    """Run extraction, classification, assembly, generation, and self-check steps."""
     if not text or not text.strip():
         raise ValueError("Input text must not be empty.")
 
     prompt = get_prompt_variant(prompt_variant)
-    logger.info("Processing input: %d characters; prompt=%s", len(text), prompt.name)
-    classification_response = client.complete(prompt.system_prompt, build_user_prompt(text))
-    analysis = parse_model_response(
-        classification_response, TextAnalysis, "classification"
+    logger.info("Step 1/5 extract meaning: input_chars=%d prompt=%s", len(text), prompt.name)
+    meaning_response = client.complete(prompt.system_prompt, build_user_prompt(text))
+    meaning = parse_model_response(
+        meaning_response, MeaningExtraction, "meaning-extraction"
     )
-    route = get_route(analysis.category)
-    logger.info("Selected route=%s intent=%s", route.category, analysis.intent)
 
-    answer_response = client.complete(route.system_prompt, build_response_prompt(text, analysis))
-    final_answer = parse_model_response(answer_response, FinalAnswer, "final-answer")
-    result = PipelineResult(**analysis.model_dump(), **final_answer.model_dump())
+    logger.info("Step 2/5 classify request: summary=%r", meaning.summary)
+    classification_response = client.complete(
+        CLASSIFICATION_SYSTEM_PROMPT,
+        build_classification_prompt(meaning.model_dump()),
+    )
+    classification = parse_model_response(
+        classification_response, RequestClassification, "classification"
+    )
 
     logger.info(
-        "Validated pipeline result: category=%s sentiment=%s key_points=%d",
+        "Step 3/5 build structured analysis: category=%s intent=%s",
+        classification.category,
+        classification.intent,
+    )
+    analysis = TextAnalysis(**meaning.model_dump(), **classification.model_dump())
+
+    route = get_route(analysis.category)
+    logger.info("Step 4/5 generate final answer: route=%s", route.category)
+
+    answer_response = client.complete(
+        route.system_prompt,
+        build_response_prompt(text, analysis),
+        max_tokens=80,
+    )
+    final_answer = parse_model_response(answer_response, FinalAnswer, "final-answer")
+
+    logger.info("Step 5/5 self-check final answer")
+    check_response = client.complete(
+        SELF_CHECK_SYSTEM_PROMPT,
+        build_self_check_prompt(
+            text,
+            meaning.model_dump(),
+            analysis.model_dump(),
+            final_answer.final_answer,
+        ),
+    )
+    self_check = parse_model_response(check_response, SelfCheck, "self-check")
+    result = PipelineResult(
+        **analysis.model_dump(), **final_answer.model_dump(), self_check=self_check
+    )
+    if not self_check.grounded_in_input or not self_check.important_details_preserved:
+        logger.warning("Self-check flagged answer: issues=%s", self_check.issues)
+
+    logger.info(
+        "Completed workflow: category=%s sentiment=%s grounded=%s details_preserved=%s",
         result.category,
         result.sentiment,
-        len(result.key_points),
+        result.self_check.grounded_in_input,
+        result.self_check.important_details_preserved,
     )
     return result
 
@@ -90,7 +139,7 @@ def compare_prompt_variants(client: LLMClient) -> dict[str, dict[str, Any]]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Day 4 classification and routing pipeline")
+    parser = argparse.ArgumentParser(description="Day 5 multi-step LLM workflow")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--text", help="Text to process")
     group.add_argument("--file", type=Path, help="Path to a UTF-8 text file")
