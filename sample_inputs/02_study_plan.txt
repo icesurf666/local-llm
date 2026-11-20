@@ -1,3 +1,3 @@
-Я начинающий Python-разработчик. Могу заниматься по часу в день в течение
-двух месяцев. Хочу научиться работать с API и написать небольшой проект для
-портфолио, но не понимаю, с чего начать и какие темы изучать в первую очередь.
+I am a beginner Python developer. I can study for one hour a day over the next
+two months. I want to learn how to work with APIs and build a small portfolio
+project, but I do not know where to start or which topics to learn first.
