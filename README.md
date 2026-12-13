@@ -1,92 +1,150 @@
-# Day 6: reliability, guardrails, and error handling
+# Text Intelligence LLM Pipeline
 
-This CLI service accepts text and returns JSON with a concise summary, three
-key points, important details, category, intent, sentiment, a final answer, and
-a self-check result. The prompts, schema, router, and resilience code live in
-separate modules.
+A small Python CLI that turns raw user text into a validated JSON result. It
+extracts meaning, classifies the request, routes it to a category-specific
+response strategy, generates a final answer, and checks that answer against the
+source text.
+
+The project works with OpenAI and OpenAI-compatible providers such as
+OpenRouter.
+
+## What it does
+
+- Extracts a summary, key points, and important details.
+- Classifies the request as `support`, `feedback`, `complaint`, `sales`, or
+  `general_question`.
+- Detects intent and sentiment.
+- Routes final-answer generation through category-specific instructions.
+- Validates every model response with Pydantic.
+- Retries transient API failures and uses a schema-based fallback for bad model
+  output.
+- Returns a self-check that flags unsupported claims or lost details. If the check cannot run, its status is `unavailable`, both flags are `null`, and `issues` contains the reason.
+
+## Project structure
+
+```text
+main.py             CLI and five-step workflow
+pipeline.py         reusable five-step workflow API
+llm_client.py       OpenAI-compatible API client
+prompts.py          extraction, classification, self-check, and fallback prompts
+schemas.py          Pydantic response contracts
+router.py           category-to-response routing
+resilience.py       retry policy and exponential backoff
+sample_inputs/      10 demo texts
+examples/           tracked example output
+tests/              offline reliability tests
+```
 
 ## Setup
+
+Requires Python 3.11 or newer.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Set `OPENAI_API_KEY` in `.env`. For an OpenAI-compatible provider, you can
-also change `OPENAI_BASE_URL` and `OPENAI_MODEL`.
+Set the provider values in `.env`.
+
+OpenAI:
+
+```env
+OPENAI_API_KEY=your_openai_key
+OPENAI_BASE_URL=https://api.openai.com/v1
+OPENAI_MODEL=gpt-4.1-mini
+```
+
+OpenRouter:
+
+```env
+OPENAI_API_KEY=your_openrouter_key
+OPENAI_BASE_URL=https://openrouter.ai/api/v1
+OPENAI_MODEL=gpt-4.1-mini
+```
+
+Optional retry settings:
+
+```env
+LLM_MAX_ATTEMPTS=3
+LLM_RETRY_BASE_SECONDS=0.5
+```
 
 ## Run
 
-One text:
+Process one text:
 
 ```bash
-python main.py --text "I need help planning my Python studies" --verbose
+python main.py --text "I cannot sign in to my account" --verbose
 ```
 
-Text from a file:
+Process a file:
 
 ```bash
-python main.py --file sample_inputs/01_delivery_issue.txt
+python main.py --file sample_inputs/08_renewal_complaint.txt --verbose
 ```
 
-Run all ten demo scenarios and save the result:
+Run all ten demo scenarios and save the results:
 
 ```bash
-python main.py --demo --output outputs/day5-demo.json --verbose
+python main.py --demo --output outputs/demo.json --verbose
 ```
 
-Compare all three prompt variants on the same ten texts:
+`--demo` makes four model calls per input: extraction, classification, routed
+answer generation, and self-check.
+
+Compare prompt variants:
 
 ```bash
 python main.py --compare-prompts --output outputs/prompt-comparison.json --verbose
 ```
 
-Choose one variant manually:
+## Demo scenarios
 
-```bash
-python main.py --demo --prompt-variant structured_v2
-```
+`sample_inputs/` contains ten texts across all supported categories. For
+example:
 
-`strict_v3` is the default extraction prompt. It requires JSON with no extra
-fields, a summary up to 240 characters, three non-empty key points up to 140
-characters each, and important details. The pipeline then classifies the
-extracted meaning, builds a structured analysis, routes the request, generates
-the final answer, and self-checks it. The prompt comparison results are in
-[`docs/day2_prompt_evaluation.md`](docs/day2_prompt_evaluation.md).
-The Day 3 schema and failure handling are described in
-[`docs/day3_structured_output.md`](docs/day3_structured_output.md).
-The Day 4 routing design is described in [`docs/day4_routing.md`](docs/day4_routing.md).
-The Day 5 chain is described in [`docs/day5_multistep_chain.md`](docs/day5_multistep_chain.md).
-The Day 6 retry and fallback behavior is described in
-[`docs/day6_reliability.md`](docs/day6_reliability.md).
+- `01_delivery_issue.txt`: delivery help;
+- `04_positive_feedback.txt`: positive feedback;
+- `08_renewal_complaint.txt`: complaint;
+- `09_sales_question.txt`: plan-selection question;
+- `10_general_question.txt`: educational question.
 
-## Project structure
+See [examples/sample_output.json](examples/sample_output.json) for the expected
+shape of a successful result.
 
-- `llm_client.py`: the only module that calls the LLM API and handles API errors.
-- `prompts.py`: three system prompts, the user template, the selected variant, and limits.
-- `schemas.py`: the strict Pydantic model for the LLM response.
-- `router.py`: category-specific instructions for final-answer generation.
-- `resilience.py`: retry policy and exponential-backoff helper.
-- `main.py`: the CLI, five workflow steps, schema parsing, routing, and error handling.
-- `sample_inputs/`: ten demo texts.
-
-The result uses this format:
+## Output
 
 ```json
 {
-  "summary": "...",
-  "important_details": ["..."],
+  "summary": "The user cannot sign in despite using the correct password.",
   "category": "support",
-  "intent": "resolve a login issue",
-  "sentiment": "neutral",
+  "intent": "resolve login issue",
+  "sentiment": "negative",
   "key_points": ["...", "...", "..."],
+  "important_details": ["The user tried another browser."],
   "final_answer": "...",
   "self_check": {
+    "status": "completed",
     "grounded_in_input": true,
     "important_details_preserved": true,
     "issues": []
   }
 }
 ```
+
+## Reliability and tests
+
+Run the offline test suite without calling the LLM API:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The tests cover malformed JSON, missing fields, invalid types, empty model
+responses, oversized answers, fallback recovery, retries, routing, and
+self-check warnings.
+
+Use `--verbose` to trace the five pipeline stages, retries, fallback attempts,
+and self-check results.

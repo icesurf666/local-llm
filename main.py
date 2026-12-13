@@ -1,4 +1,4 @@
-"""Day 6 CLI: run a resilient multi-step LLM workflow."""
+"""CLI entry point for the resilient text-intelligence workflow."""
 
 from __future__ import annotations
 
@@ -6,165 +6,33 @@ import argparse
 import json
 import logging
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
-from pydantic import BaseModel, ValidationError
-
-from llm_client import LLMClient, LLMClientError, LLMResponseError
-from prompts import (
-    CLASSIFICATION_SYSTEM_PROMPT,
-    DEFAULT_PROMPT_VARIANT,
-    PROMPT_VARIANTS,
-    SELF_CHECK_SYSTEM_PROMPT,
-    build_classification_prompt,
-    build_fallback_system_prompt,
-    build_self_check_prompt,
-    build_user_prompt,
-    get_prompt_variant,
-)
-from router import build_response_prompt, get_route
-from schemas import (
-    FinalAnswer,
-    MeaningExtraction,
-    PipelineResult,
-    RequestClassification,
-    SelfCheck,
-    TextAnalysis,
-)
+from llm_client import LLMClient, LLMClientError
+from pipeline import process_text
+from prompts import DEFAULT_PROMPT_VARIANT, PROMPT_VARIANTS
 
 logger = logging.getLogger(__name__)
 EXAMPLES_DIR = Path(__file__).parent / "sample_inputs"
-ModelT = TypeVar("ModelT", bound=BaseModel)
-
-
-def parse_model_response(raw_response: str, schema: type[ModelT], stage: str) -> ModelT:
-    """Validate one model response and return a helpful error for bad JSON or data."""
-    try:
-        return schema.model_validate_json(raw_response)
-    except ValidationError as exc:
-        first_error = exc.errors()[0]
-        if first_error["type"] == "json_invalid":
-            raise LLMResponseError(f"The model returned invalid JSON during {stage}.") from exc
-        location = ".".join(str(item) for item in first_error["loc"])
-        raise LLMResponseError(
-            f"The model response failed {stage} validation at '{location}': {first_error['msg']}"
-        ) from exc
-
-
-def call_and_validate(
-    client: LLMClient,
-    system_prompt: str,
-    user_prompt: str,
-    schema: type[ModelT],
-    stage: str,
-    max_tokens: int | None = None,
-) -> ModelT:
-    """Call one LLM stage and retry once with a schema-driven fallback prompt."""
-    try:
-        response = client.complete(system_prompt, user_prompt, max_tokens=max_tokens)
-        return parse_model_response(response, schema, stage)
-    except LLMResponseError as initial_error:
-        logger.warning("%s output failed validation; using fallback: %s", stage, initial_error)
-        fallback_prompt = build_fallback_system_prompt(stage, schema)
-        try:
-            fallback_response = client.complete(
-                fallback_prompt, user_prompt, max_tokens=max_tokens
-            )
-            return parse_model_response(fallback_response, schema, f"{stage} fallback")
-        except LLMResponseError as fallback_error:
-            raise LLMClientError(
-                f"{stage} failed after fallback: {fallback_error}"
-            ) from fallback_error
-
-
-def process_text(
-    text: str, client: LLMClient, prompt_variant: str = DEFAULT_PROMPT_VARIANT
-) -> PipelineResult:
-    """Run extraction, classification, assembly, generation, and self-check steps."""
-    if not text or not text.strip():
-        raise ValueError("Input text must not be empty.")
-
-    prompt = get_prompt_variant(prompt_variant)
-    logger.info("Step 1/5 extract meaning: input_chars=%d prompt=%s", len(text), prompt.name)
-    meaning = call_and_validate(
-        client,
-        prompt.system_prompt,
-        build_user_prompt(text),
-        MeaningExtraction,
-        "meaning-extraction",
-    )
-
-    logger.info("Step 2/5 classify request: summary=%r", meaning.summary)
-    classification = call_and_validate(
-        client,
-        CLASSIFICATION_SYSTEM_PROMPT,
-        build_classification_prompt(meaning.model_dump()),
-        RequestClassification,
-        "classification",
-    )
-
-    logger.info(
-        "Step 3/5 build structured analysis: category=%s intent=%s",
-        classification.category,
-        classification.intent,
-    )
-    analysis = TextAnalysis(**meaning.model_dump(), **classification.model_dump())
-
-    route = get_route(analysis.category)
-    logger.info("Step 4/5 generate final answer: route=%s", route.category)
-
-    final_answer = call_and_validate(
-        client,
-        route.system_prompt,
-        build_response_prompt(text, analysis),
-        FinalAnswer,
-        "final-answer",
-        max_tokens=80,
-    )
-
-    logger.info("Step 5/5 self-check final answer")
-    try:
-        self_check = call_and_validate(
-            client,
-            SELF_CHECK_SYSTEM_PROMPT,
-            build_self_check_prompt(
-                text,
-                meaning.model_dump(),
-                analysis.model_dump(),
-                final_answer.final_answer,
-            ),
-            SelfCheck,
-            "self-check",
-        )
-    except LLMClientError as exc:
-        logger.warning("Self-check unavailable; returning answer with warning: %s", exc)
-        self_check = SelfCheck(
-            grounded_in_input=False,
-            important_details_preserved=False,
-            issues=[f"Self-check unavailable: {exc}"],
-        )
-    result = PipelineResult(
-        **analysis.model_dump(), **final_answer.model_dump(), self_check=self_check
-    )
-    if not self_check.grounded_in_input or not self_check.important_details_preserved:
-        logger.warning("Self-check flagged answer: issues=%s", self_check.issues)
-
-    logger.info(
-        "Completed workflow: category=%s sentiment=%s grounded=%s details_preserved=%s",
-        result.category,
-        result.sentiment,
-        result.self_check.grounded_in_input,
-        result.self_check.important_details_preserved,
-    )
-    return result
 
 
 def load_example_files() -> list[Path]:
+    """Return demo inputs in a stable order for reproducible runs."""
     return sorted(EXAMPLES_DIR.glob("*.txt"))
 
 
+def run_demo(client: LLMClient, prompt_variant: str) -> dict[str, Any]:
+    """Process every demo input with one prompt variant."""
+    return {
+        path.stem: process_text(
+            path.read_text(encoding="utf-8"), client, prompt_variant
+        ).model_dump()
+        for path in load_example_files()
+    }
+
+
 def compare_prompt_variants(client: LLMClient) -> dict[str, dict[str, Any]]:
-    """Run every prompt against the same demo texts for reproducible comparison."""
+    """Run each extraction prompt against the same demo inputs."""
     comparison: dict[str, dict[str, Any]] = {}
     for path in load_example_files():
         text = path.read_text(encoding="utf-8")
@@ -175,13 +43,13 @@ def compare_prompt_variants(client: LLMClient) -> dict[str, dict[str, Any]]:
                     text, client, variant_name
                 ).model_dump()
             except LLMClientError as exc:
-                # A failed contract is useful data when comparing prompt reliability.
                 comparison[path.stem][variant_name] = {"error": str(exc)}
     return comparison
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Day 6 resilient multi-step LLM workflow")
+def build_parser() -> argparse.ArgumentParser:
+    """Create the command-line interface without performing any I/O."""
+    parser = argparse.ArgumentParser(description="Resilient text-intelligence LLM workflow")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--text", help="Text to process")
     group.add_argument("--file", type=Path, help="Path to a UTF-8 text file")
@@ -199,8 +67,12 @@ def main() -> int:
     )
     parser.add_argument("--output", type=Path, help="Optional JSON output file")
     parser.add_argument("--verbose", action="store_true", help="Enable request-stage logs")
-    args = parser.parse_args()
+    return parser
 
+
+def main() -> int:
+    """Parse CLI arguments, run the workflow, and render JSON for the user."""
+    args = build_parser().parse_args()
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -211,12 +83,7 @@ def main() -> int:
         if args.compare_prompts:
             payload = compare_prompt_variants(client)
         elif args.demo:
-            payload: dict[str, Any] = {
-                path.stem: process_text(
-                    path.read_text(encoding="utf-8"), client, args.prompt_variant
-                ).model_dump()
-                for path in load_example_files()
-            }
+            payload = run_demo(client, args.prompt_variant)
         else:
             text = args.text if args.text is not None else args.file.read_text(encoding="utf-8")
             payload = process_text(text, client, args.prompt_variant).model_dump()

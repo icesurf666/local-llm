@@ -1,4 +1,4 @@
-"""Prompt templates for the Day 5 multi-step workflow."""
+"""Prompt templates for the multi-step text-intelligence workflow."""
 
 from __future__ import annotations
 
@@ -114,7 +114,7 @@ def build_classification_prompt(meaning: dict[str, Any]) -> str:
 
 
 def build_self_check_prompt(
-    text: str, meaning: dict[str, Any], analysis: dict[str, Any], final_answer: str
+    text: str, analysis: dict[str, Any], final_answer: str
 ) -> str:
     """Give self-check the input, structured context, and proposed answer."""
     return f"""Check this proposed answer.
@@ -123,9 +123,6 @@ Original text:
 <user_text>
 {text.strip()}
 </user_text>
-
-Extracted meaning:
-{json.dumps(meaning, ensure_ascii=False)}
 
 Structured analysis:
 {json.dumps(analysis, ensure_ascii=False)}

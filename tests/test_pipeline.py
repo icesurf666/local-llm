@@ -1,12 +1,12 @@
-"""Offline tests for Day 6 retries, fallback, and failure handling."""
+"""Offline tests for retries, fallback, routing, and failure handling."""
 
 from __future__ import annotations
 
 import json
 import unittest
 
-from llm_client import LLMResponseError
-from main import process_text
+from llm_client import LLMClientError, LLMResponseError
+from pipeline import process_text
 from resilience import RetryPolicy, run_with_retry
 from schemas import PipelineResult
 
@@ -162,8 +162,27 @@ class ReliabilityTests(unittest.TestCase):
             ]
         )
         result = process_text("My delivery is late.", client)
+        self.assertEqual(result.self_check.status, "completed")
         self.assertFalse(result.self_check.grounded_in_input)
         self.assertEqual(len(result.self_check.issues), 1)
+
+    def test_unavailable_self_check_preserves_answer_without_flagging_it(self) -> None:
+        client = FakeClient([
+            json.dumps(VALID_MEANING),
+            json.dumps(VALID_CLASSIFICATION),
+            json.dumps(VALID_FINAL_ANSWER),
+            LLMClientError("service offline"),
+        ])
+        with self.assertLogs("pipeline", level="WARNING") as logs:
+            payload = process_text("My delivery is late.", client).model_dump()
+        self.assertEqual(payload["final_answer"], VALID_FINAL_ANSWER["final_answer"])
+        self.assertEqual(payload["self_check"], {
+            "status": "unavailable",
+            "grounded_in_input": None,
+            "important_details_preserved": None,
+            "issues": ["Self-check unavailable: service offline"],
+        })
+        self.assertFalse(any("flagged answer" in line for line in logs.output))
 
     def test_transient_operation_retries_with_backoff(self) -> None:
         attempts = 0

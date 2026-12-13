@@ -1,0 +1,20 @@
+{
+  "summary": "The user cannot sign in despite entering the correct password and trying another browser.",
+  "category": "support",
+  "intent": "resolve login issue",
+  "sentiment": "negative",
+  "key_points": [
+    "The login page returns to the sign-in screen.",
+    "The user believes the password is correct.",
+    "Trying another browser did not resolve the issue."
+  ],
+  "important_details": [
+    "The problem persists after using another browser."
+  ],
+  "final_answer": "Please contact support with the browser and device you are using so they can investigate the repeated sign-in redirect.",
+  "self_check": {
+    "grounded_in_input": true,
+    "important_details_preserved": true,
+    "issues": []
+  }
+}

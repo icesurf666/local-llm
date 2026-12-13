@@ -78,8 +78,21 @@ class SelfCheck(BaseModel):
     issues: list[str] = Field(max_length=3)
 
 
+class CompletedSelfCheck(SelfCheck):
+    status: Literal["completed"] = "completed"
+
+
+class UnavailableSelfCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["unavailable"]
+    grounded_in_input: None = None
+    important_details_preserved: None = None
+    issues: list[str] = Field(min_length=1, max_length=3)
+
+
 class PipelineResult(TextAnalysis):
     """The public result returned after classification and routed generation."""
 
     final_answer: str = Field(min_length=1, max_length=MAX_FINAL_ANSWER_CHARS)
-    self_check: SelfCheck
+    self_check: CompletedSelfCheck | UnavailableSelfCheck
